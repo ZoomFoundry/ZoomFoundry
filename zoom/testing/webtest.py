@@ -20,7 +20,10 @@ import os
 import unittest
 
 from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, WebDriverException, TimeoutException
+from selenium.common.exceptions import (
+    NoSuchElementException, StaleElementReferenceException, TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.remote.remote_connection import LOGGER
@@ -231,6 +234,70 @@ class WebdriverTestPrimitives(unittest.TestCase):
 
     def click_link(self, target):
         self.find('link=' + target).click()
+
+    def _wait_for_el(self, el_str, state, max_count, matches=None):
+        """Poll every half second for the requested state of the first match."""
+        if el_str.startswith('//'):
+            locator = (By.XPATH, el_str)
+        else:
+            prefix, _, value = el_str.partition('=')
+            methods = {
+                'css': By.CSS_SELECTOR,
+                'id': By.ID,
+                'name': By.NAME,
+                'xpath': By.XPATH,
+                'link': By.LINK_TEXT,
+            }
+            if prefix not in methods or not value.strip():
+                raise ValueError(f'Invalid wait locator {el_str!r}; use css=, id=, name=, xpath=, link=, or //')
+            locator = (methods[prefix], value)
+
+        def condition(driver):
+            elements = driver.find_elements(*locator)
+            if matches is None:
+                return not elements
+            if elements and matches(elements[0]):
+                return elements[0]
+            return False
+
+        wait = WebDriverWait(
+            self.driver, max_count * 0.5, poll_frequency=0.5,
+            ignored_exceptions=(StaleElementReferenceException,),
+        )
+        return wait.until(condition, f'Timed out waiting for {el_str!r} to be {state}')
+
+    def wait_for_el_displayed(self, el_str, max_count=20):
+        """Return the element when visible, or raise TimeoutException."""
+        return self._wait_for_el(el_str, 'displayed', max_count, lambda el: el.is_displayed())
+
+    def wait_for_el_hidden(self, el_str, max_count=20):
+        """Return the element when present but invisible, or raise TimeoutException."""
+        return self._wait_for_el(el_str, 'hidden', max_count, lambda el: not el.is_displayed())
+
+    def wait_for_el_disappear(self, el_str, max_count=20):
+        """Return True when no element matches, or raise TimeoutException."""
+        return self._wait_for_el(el_str, 'absent from the DOM', max_count)
+
+    def wait_for_el_enabled(self, el_str, max_count=20):
+        """Return the element when enabled, or raise TimeoutException."""
+        return self._wait_for_el(el_str, 'enabled', max_count, lambda el: el.is_enabled())
+
+    def wait_for_el_text(self, el_str, text, max_count=20):
+        """Return the element when its rendered text contains text, or raise TimeoutException."""
+        return self._wait_for_el(
+            el_str, f'displaying text containing {text!r}', max_count,
+            lambda el: text in el.text,
+        )
+
+    def wait_for_el_clickable(self, el_str, max_count=20):
+        """Return the element when visible and enabled, or raise TimeoutException.
+
+        This does not check whether another element covers it.
+        """
+        return self._wait_for_el(
+            el_str, 'clickable (visible and enabled)', max_count,
+            lambda el: el.is_displayed() and el.is_enabled(),
+        )
 
     def chosen(self, chosen_field, values):
         logger = logging.getLogger(__name__)
