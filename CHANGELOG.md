@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- preserve `%%` escapes and `%(name)s` references in `site.ini` while resolving `${...}` placeholders.
 - migrate password hashes to the site's target cost on successful authentication.
 - add `zoom.tools.to_utc` to convert local datetimes to UTC
 
