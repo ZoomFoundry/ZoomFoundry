@@ -20,7 +20,10 @@ import os
 import unittest
 
 from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, WebDriverException, TimeoutException
+from selenium.common.exceptions import (
+    NoSuchElementException, StaleElementReferenceException, TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.remote.remote_connection import LOGGER
@@ -231,6 +234,95 @@ class WebdriverTestPrimitives(unittest.TestCase):
 
     def click_link(self, target):
         self.find('link=' + target).click()
+
+    def _wait_until(self, target, state, timeout, matches=None):
+        """Poll for the requested state.
+
+        For a bare target, try name, ID, link text, then lowercase link text.
+        For link=, try lowercase text only if it differs and the exact text has no match.
+
+        Timeout is the explicit polling budget in seconds (None uses
+        self.wait_time), not a hard browser command deadline. Implicit waits
+        are disabled during polling.
+        """
+        methods = {
+            'css': By.CSS_SELECTOR,
+            'id': By.ID,
+            'name': By.NAME,
+            'xpath': By.XPATH,
+            'link': By.LINK_TEXT,
+        }
+        prefix, separator, value = target.partition('=')
+        if target.startswith('//'):
+            locators = ((By.XPATH, target),)
+        elif separator and prefix in methods:
+            if not value.strip():
+                raise ValueError(f'Invalid wait locator {target!r}; {prefix}= requires a value')
+            locators = ((methods[prefix], value),)
+            if prefix == 'link' and value != value.lower():
+                locators += ((By.LINK_TEXT, value.lower()),)
+        else:
+            locators = (
+                (By.NAME, target),
+                (By.ID, target),
+                (By.LINK_TEXT, target),
+                (By.LINK_TEXT, target.lower()),
+            )
+
+        def condition(driver):
+            for locator in locators:
+                elements = driver.find_elements(*locator)
+                if elements:
+                    element = elements[0]
+                    return element if matches is not None and matches(element) else False
+            return matches is None
+
+        driver = self.driver
+        wait = WebDriverWait(
+            driver, self.wait_time if timeout is None else timeout, poll_frequency=0.5,
+            ignored_exceptions=(StaleElementReferenceException,),
+        )
+        implicit_wait = driver.timeouts.implicit_wait
+        if implicit_wait:
+            driver.implicitly_wait(0)
+        try:
+            return wait.until(condition, f'Timed out waiting for {target!r} to be {state}')
+        finally:
+            if implicit_wait:
+                driver.implicitly_wait(implicit_wait)
+
+    def wait_until_visible(self, target, timeout=None):
+        """Return the element when visible, or raise TimeoutException."""
+        return self._wait_until(target, 'visible', timeout, lambda el: el.is_displayed())
+
+    def wait_until_hidden(self, target, timeout=None):
+        """Return the element when present but invisible, or raise TimeoutException."""
+        return self._wait_until(target, 'hidden', timeout, lambda el: not el.is_displayed())
+
+    def wait_until_absent(self, target, timeout=None):
+        """Return True when no element matches, or raise TimeoutException."""
+        return self._wait_until(target, 'absent from the DOM', timeout)
+
+    def wait_until_enabled(self, target, timeout=None):
+        """Return the element when enabled, or raise TimeoutException."""
+        return self._wait_until(target, 'enabled', timeout, lambda el: el.is_enabled())
+
+    def wait_until_text_contains(self, target, text, timeout=None):
+        """Return the element when its rendered text contains the given substring."""
+        return self._wait_until(
+            target, f'displaying text containing {text!r}', timeout,
+            lambda el: text in el.text,
+        )
+
+    def wait_until_clickable(self, target, timeout=None):
+        """Return the element when visible and enabled, or raise TimeoutException.
+
+        This does not check whether another element covers it.
+        """
+        return self._wait_until(
+            target, 'clickable (visible and enabled)', timeout,
+            lambda el: el.is_displayed() and el.is_enabled(),
+        )
 
     def chosen(self, chosen_field, values):
         logger = logging.getLogger(__name__)
