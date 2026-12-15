@@ -65,7 +65,9 @@ def replace_env_vars(config):
     """Replace placeholders in config values with env vars or secret files."""
     for section in config.sections():
         for key, value in config[section].items():
-            config[section][key] = resolve_placeholder(value)
+            resolved = resolve_placeholder(value)
+            if resolved != value:
+                config[section][key] = resolved
     return config
 
 

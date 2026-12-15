@@ -131,6 +131,23 @@ class TestConfigEnvSubstitution(unittest.TestCase):
         config = Config(self.site_dir, 'site.ini')
         self.assertEqual(config.get('test', 'static_value'), 'unchanged')
 
+    def test_non_placeholder_percent_escapes(self):
+        for spelling, expected in (('demo%%pass', 'demo%pass'),
+                                   ('demo%%%%pass', 'demo%%pass')):
+            with self.subTest(spelling=spelling):
+                with open(self.config_path, 'w') as f:
+                    f.write(f'[test]\nvalue = {spelling}\n')
+                config = Config(self.site_dir, 'site.ini')
+                self.assertEqual(config.get('test', 'value'), expected)
+
+    def test_non_placeholder_reference_stays_live(self):
+        with open(self.config_path, 'w') as f:
+            f.write('[test]\nbase = original\nvalue = %(base)s/suffix\n')
+        config = Config(self.site_dir, 'site.ini')
+        self.assertEqual(config.get('test', 'value'), 'original/suffix')
+        config.set('test', 'base', 'updated')
+        self.assertEqual(config.get('test', 'value'), 'updated/suffix')
+
     def test_secret_file_fallback(self):
         with open(join(self.secrets_dir, 'db_password'), 'w') as f:
             f.write('from-file-secret\n')
